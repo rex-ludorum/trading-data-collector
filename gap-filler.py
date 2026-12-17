@@ -11,7 +11,7 @@ from coinbase import jwt_generator
 from functools import cmp_to_key
 from enum import Enum, auto
 
-DATABASE_NAME = "coinbase-data-fixed"
+DATABASE_NAME = "coinbase-data-finally-fixed"
 
 ACCESS_KEY = "AKIAW3MEECM242BBX6NJ"
 AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY")
@@ -200,13 +200,15 @@ def handleGap(startTime, startId, endTime, endId):
 		windowOffset = computeOffset(windows)
 
 		while True:
-			while (retVal := getGap(endId, min(startTime + windowOffset, endTime), trades, startTime, lastTrade, missedTrades, log, windows, lastResponse)) == RetVal.WAIT:
+			endRequestTime = min(startTime + windowOffset, endTime)
+			isEndOfRange = endRequestTime >= endTime
+			while (retVal := getGap(endId, endRequestTime, trades, startTime, isEndOfRange, lastTrade, missedTrades, log, windows, lastResponse)) == RetVal.WAIT:
 				# Rate limit is 30 requests per second
 				time.sleep(1 / 30)
 
 			if retVal == RetVal.FAILURE:
 				break
-			if retVal == RetVal.SUCCESS and startTime + windowOffset >= endTime or endId == int(lastTrade['tradeId']) + 1:
+			if retVal == RetVal.SUCCESS and isEndOfRange or endId == int(lastTrade['tradeId']) + 1:
 				break
 
 			if retVal == RetVal.GAP_EXCEEDED:
@@ -237,7 +239,7 @@ def handleGap(startTime, startId, endTime, endId):
 			errMsg += "\n".join(log)
 			printError(RuntimeError(errMsg))
 
-def getGap(endId, endTime, trades, startTime, lastTrade, missedTrades, log, windows, lastResponse):
+def getGap(endId, endTime, trades, startTime, isEndOfRange, lastTrade, missedTrades, log, windows, lastResponse):
 	url = "https://api.coinbase.com/api/v3/brokerage/products/%s/ticker" % (symbol)
 	params = {"limit": MAX_REST_API_TRADES, "start": str(startTime), "end": str(endTime)}
 	jwt_uri = jwt_generator.format_jwt_uri("GET", "/api/v3/brokerage/products/%s/ticker" % (symbol))
@@ -257,14 +259,16 @@ def getGap(endId, endTime, trades, startTime, lastTrade, missedTrades, log, wind
 			logMsg = "HTTP response contains 0 trades"
 			print(logMsg)
 			log.append(logMsg)
-			return RetVal.SUCCESS
+			if not isEndOfRange:
+				return RetVal.SUCCESS
 
 		cleanTrades(responseTrades)
 		if not responseTrades:
 			logMsg = "HTTP response contains 0 trades (after cleaning)"
 			print(logMsg)
 			log.append(logMsg)
-			return RetVal.SUCCESS
+			if not isEndOfRange:
+				return RetVal.SUCCESS
 
 		logMsg = "HTTP response contains %d trades (%s) (%s - %s)" % (len(responseTrades), ", ".join(getRanges(responseTrades)), responseTrades[0]['time'], responseTrades[-1]['time'])
 		print(logMsg)
@@ -272,7 +276,11 @@ def getGap(endId, endTime, trades, startTime, lastTrade, missedTrades, log, wind
 		# print(responseTrades)
 
 		tradeId = int(lastTrade['tradeId']) + 1
-		idx = next((i for i, x in enumerate(responseTrades) if int(x['trade_id']) >= tradeId), -1)
+		if len(responseTrades) == 0:
+			# assert isEndOfRange
+			idx = -1
+		else:
+			idx = next((i for i, x in enumerate(responseTrades) if int(x['trade_id']) >= tradeId), -1)
 		if idx != -1:
 			formattedDate = dateutil.parser.isoparse(responseTrades[idx]['time'])
 			seconds = int(datetime.datetime.timestamp(formattedDate))
@@ -288,7 +296,11 @@ def getGap(endId, endTime, trades, startTime, lastTrade, missedTrades, log, wind
 		# 	return RetVal.SUCCESS
 
 		while (tradeId < endId):
-			idx = next((i for i, x in enumerate(responseTrades) if int(x['trade_id']) == tradeId), -1)
+			if len(responseTrades) == 0:
+				# assert isEndOfRange
+				idx = -1
+			else:
+				idx = next((i for i, x in enumerate(responseTrades) if int(x['trade_id']) == tradeId), -1)
 			if (idx != -1):
 				record = prepareRecord(responseTrades[idx])
 				updateRecordTime(record, lastTrade, trades)
