@@ -270,9 +270,10 @@ def getGap(endId, endTime, trades, startTime, isEndOfRange, lastTrade, missedTra
 			if not isEndOfRange:
 				return RetVal.SUCCESS
 
-		logMsg = "HTTP response contains %d trades (%s) (%s - %s)" % (len(responseTrades), ", ".join(getRanges(responseTrades)), responseTrades[0]['time'], responseTrades[-1]['time'])
-		print(logMsg)
-		log.append(logMsg)
+		if responseTrades:
+			logMsg = "HTTP response contains %d trades (%s) (%s - %s)" % (len(responseTrades), ", ".join(getRanges(responseTrades)), responseTrades[0]['time'], responseTrades[-1]['time'])
+			print(logMsg)
+			log.append(logMsg)
 		# print(responseTrades)
 
 		tradeId = int(lastTrade['tradeId']) + 1
